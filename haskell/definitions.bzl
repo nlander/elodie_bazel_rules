@@ -8,7 +8,19 @@ HaskellLibraryInfo = provider(
     ],
 )
 
-HaskellPackagedLibrary = provider(
+HaskellStaticLibrary = provider(
+    doc = "Paquete compilado estáticamente de una librería de Haskell",
+    fields = [
+        "pkg_dir",
+        "pkg_name",
+        "pkg_conf",
+        "dyn_object_files",
+        "dependencies",
+        "external_dependencies",
+    ]
+)
+
+HaskellSharedLibrary = provider(
     doc = "Paquete compilado y enlazado de una librería de Haskell",
     fields = [
         "pkg_dir",
@@ -21,12 +33,10 @@ PACKAGE_VERSION = "0.1.0"
 GHC_VERSION = "9.10.3"
 PKG_SUFFIX = "_pkg"
 
-def _ghc_common_args(library, args, all_inputs):
-    lib_info = library[HaskellLibraryInfo]
-    all_deps = list(lib_info.external_dependencies)
-    if lib_info.dependencies:
-        for dep in lib_info.dependencies:
-            dep_pkg = dep[HaskellPackagedLibrary]
+def _ghc_common_args(all_deps, deps, args, all_inputs):
+    if deps:
+        for dep in deps:
+            dep_pkg = dep[HaskellStaticLibrary]
             dep_dir = dep_pkg.pkg_dir
             dep_name = dep_pkg.pkg_name
             args.add("-package-db", dep_dir.path)
@@ -78,7 +88,7 @@ def _haskell_library_impl(ctx):
     all_dependencies = list(ctx.attr.dependencies)
     if ctx.attr.dependencies:
         for dep in ctx.attr.dependencies:
-            transitive_deps = dep[HaskellPackagedLibrary].dependencies
+            transitive_deps = dep[HaskellStaticLibrary].dependencies
             all_dependencies.extend(transitive_deps)
     library_provider = [HaskellLibraryInfo(
         sources = ctx.files.sources,
@@ -94,7 +104,7 @@ def _haskell_library_impl(ctx):
         runfiles = final_runfiles,
     )] + library_provider
 
-def _haskell_package_impl(ctx):
+def _haskell_static_package_impl(ctx):
     library = ctx.attr.library
     outputs_dir_name = ctx.label.name + "_out"
     path_parts = [ctx.bin_dir.path, ctx.label.workspace_root, ctx.label.package, outputs_dir_name]
@@ -102,12 +112,6 @@ def _haskell_package_impl(ctx):
     outputs_dir_path = "/".join(filtered_path_parts)
     package_dir = ctx.actions.declare_directory(ctx.label.name + PKG_SUFFIX)
     package_name = ctx.label.name.replace("_", "-")
-    shared_object_name = "{outputs_dir}/libHS{pkg_name}-ghc{ghc_version}.so".format(
-        outputs_dir = outputs_dir_name,
-        pkg_name = package_name,
-        ghc_version = GHC_VERSION,
-    )
-    shared_object_file = ctx.actions.declare_file(shared_object_name)
     compilation_args = ctx.actions.args()
     compilation_args.add("-c")
     compilation_args.add("-dynamic-too")
@@ -116,7 +120,10 @@ def _haskell_package_impl(ctx):
     compilation_args.add("-O2")
     compilation_args.add("-tmpdir", "/tmp")
     all_inputs = list(library[HaskellLibraryInfo].sources)
-    all_inputs, all_deps = _ghc_common_args(library, compilation_args, all_inputs)
+    lib_info = library[HaskellLibraryInfo]
+    external_deps = list(lib_info.external_dependencies)
+    deps = list(lib_info.dependencies)
+    all_inputs, all_deps = _ghc_common_args(external_deps, deps, compilation_args, all_inputs)
     object_files = [_compilation_output_file_from_module(ctx, module, outputs_dir_name, "o") for module in library[HaskellLibraryInfo].modules]
     hi_files = [_compilation_output_file_from_module(ctx, module, outputs_dir_name, "hi") for module in library[HaskellLibraryInfo].modules]
     dyn_object_files = [_compilation_output_file_from_module(ctx, module, outputs_dir_name, "dyn_o") for module in library[HaskellLibraryInfo].modules]
@@ -138,25 +145,6 @@ def _haskell_package_impl(ctx):
         execution_requirements = {"no-sandbox": "1"},
         mnemonic = "GhcCompileLibrary",
         progress_message = "Compiling Haskell library: %s" % ctx.label.name,
-    )
-    linking_args = ctx.actions.args()
-    linking_args.add("-shared")
-    linking_args.add("-dynamic")
-    linking_args.add("-o", shared_object_file)
-    linking_args.add_all(dyn_object_files)
-    all_linking_inputs = dyn_object_files
-    all_linking_inputs, all_linking_deps = _ghc_common_args(library, linking_args, all_linking_inputs)
-    if library[HaskellLibraryInfo].external_dependencies:
-        for dep_ext in library[HaskellLibraryInfo].external_dependencies:
-            linking_args.add("-package-id", dep_ext)
-    ctx.actions.run(
-        inputs = depset(all_linking_inputs),
-        outputs = [shared_object_file],
-        executable = ctx.executable._ghc,
-        arguments = [linking_args],
-        execution_requirements = {"no-sandbox": "1"},
-        mnemonic = "GhcLinkSharedLibrary",
-        progress_message = "Linking shared Haskell library: %s" % ctx.label.name,
     )
     archiving_args = ctx.actions.args()
     archiving_args.add("rcs")
@@ -210,11 +198,11 @@ depends: {all_deps}
     package_db_arg = "--package-db={}".format(package_dir.path)
     if library[HaskellLibraryInfo].dependencies:
         for dep in library[HaskellLibraryInfo].dependencies:
-            dep_pkg = dep[HaskellPackagedLibrary]
+            dep_pkg = dep[HaskellStaticLibrary]
             packaging_args.add("--package-db=" + dep_pkg.pkg_dir.path)
     packaging_args.add(package_db_arg)
     packaging_args.add(package_conf)
-    packaging_inputs = [package_conf, archive_file, shared_object_file]
+    packaging_inputs = [package_conf, archive_file]
     ctx.actions.run(
         inputs = depset(packaging_inputs),
         outputs = [package_dir],
@@ -225,15 +213,87 @@ depends: {all_deps}
         mnemonic = "GhcPkgLibrary",
         progress_message = "Generating GHC package database: %s" % ctx.label.name,
     )
-    library_artifacts = hi_files + object_files + dyn_hi_files + dyn_object_files + [archive_file, shared_object_file, package_dir]
-    library_provider = [HaskellPackagedLibrary(
+    library_artifacts = hi_files + object_files + dyn_hi_files + dyn_object_files + [archive_file, package_dir]
+    library_provider = [HaskellStaticLibrary(
         pkg_dir = package_dir,
         pkg_name = package_name,
+        pkg_conf = package_conf,
+        dyn_object_files = dyn_object_files,
         dependencies = library[HaskellLibraryInfo].dependencies,
+        external_dependencies = library[HaskellLibraryInfo].external_dependencies,
     )]
     final_runfiles = ctx.runfiles()
     final_runfiles = final_runfiles.merge(ctx.runfiles(files=library_artifacts))
     for dep in library[HaskellLibraryInfo].dependencies:
+        final_runfiles = final_runfiles.merge(dep[DefaultInfo].default_runfiles)
+    return [DefaultInfo(
+        files = depset(library_artifacts),
+        runfiles = final_runfiles,
+    )] + library_provider
+
+def _haskell_shared_package_impl(ctx):
+    library = ctx.attr.library
+    outputs_dir_name = ctx.label.name + "_out"
+    package_name = ctx.label.name.replace("_", "-")
+    shared_object_name = "{outputs_dir}/libHS{pkg_name}-ghc{ghc_version}.so".format(
+        outputs_dir = outputs_dir_name,
+        pkg_name = package_name,
+        ghc_version = GHC_VERSION,
+    )
+    shared_object_file = ctx.actions.declare_file(shared_object_name)
+    lib_info = library[HaskellStaticLibrary]
+    dyn_object_files = lib_info.dyn_object_files
+    linking_args = ctx.actions.args()
+    linking_args.add("-shared")
+    linking_args.add("-dynamic")
+    linking_args.add("-o", shared_object_file)
+    linking_args.add_all(dyn_object_files)
+    all_linking_inputs = dyn_object_files
+    all_deps = list(lib_info.external_dependencies)
+    deps = list(lib_info.dependencies)
+    all_linking_inputs, all_linking_deps = _ghc_common_args(all_deps, deps, linking_args, all_linking_inputs)
+    if library[HaskellLibraryInfo].external_dependencies:
+        for dep_ext in library[HaskellLibraryInfo].external_dependencies:
+            linking_args.add("-package-id", dep_ext)
+    ctx.actions.run(
+        inputs = depset(all_linking_inputs),
+        outputs = [shared_object_file],
+        executable = ctx.executable._ghc,
+        arguments = [linking_args],
+        execution_requirements = {"no-sandbox": "1"},
+        mnemonic = "GhcLinkSharedLibrary",
+        progress_message = "Linking shared Haskell library: %s" % ctx.label.name,
+    )
+    package_dir = lib_info.pkg_dir
+    packaging_args = ctx.actions.args()
+    packaging_args.add("update")
+    package_db_arg = "--package-db={}".format(package_dir.path)
+    if library[HaskellStaticLibrary].dependencies:
+        for dep in library[HaskellStaticLibrary].dependencies:
+            dep_pkg = dep[HaskellStaticLibrary]
+            packaging_args.add("--package-db=" + dep_pkg.pkg_dir.path)
+    packaging_args.add(package_db_arg)
+    package_conf = lib_info.pkg_conf
+    packaging_args.add(package_conf)
+    packaging_inputs = [package_conf, shared_object_file]
+    ctx.actions.run(
+        inputs = depset(packaging_inputs),
+        outputs = [package_dir],
+        executable = ctx.executable._ghc_pkg,
+        arguments = [packaging_args],
+        env = {"TMPDIR": "/tmp"},
+        execution_requirements = {"no-sandbox": "1"},
+        mnemonic = "GhcPkgLibraryUpdate",
+        progress_message = "Updating GHC package database: %s" % ctx.label.name,
+    )
+    library_provider = [HaskellSharedLibrary(
+        pkg_dir = package_dir,
+        pkg_name = package_name,
+        dependencies = lib_info.dependencies,
+    )]
+    final_runfiles = ctx.runfiles()
+    final_runfiles = final_runfiles.merge(ctx.runfiles(files=[shared_object_file]))
+    for dep in library[HaskellStaticLibrary].dependencies:
         final_runfiles = final_runfiles.merge(dep[DefaultInfo].default_runfiles)
     return [DefaultInfo(
         files = depset(library_artifacts),
@@ -336,7 +396,7 @@ def _make_haskell_repl_rule():
         attrs = attrs,
     )
 
-def _make_haskell_package_rule():
+def _make_haskell_static_package_rule():
     attrs = {
         "_ghc": attr.label(
             default = Label("@nix_ghc//:ghc"),
@@ -359,7 +419,30 @@ def _make_haskell_package_rule():
         ),
     }
     return rule(
-        implementation = _haskell_package_impl,
+        implementation = _haskell_static_package_impl,
+        executable = False,
+        attrs = attrs,
+    )
+
+def _make_haskell_shared_package_rule():
+    attrs = {
+        "_ghc": attr.label(
+            default = Label("@nix_ghc//:ghc"),
+            executable = True,
+            cfg = "target",
+        ),
+        "_ghc_pkg": attr.label(
+            default = Label("@nix_ghc//:ghc-pkg"),
+            executable = True,
+            cfg = "target",
+        ),
+        "library": attr.label(
+            providers = [HaskellStaticLibrary],
+            mandatory = True,
+        ),
+    }
+    return rule(
+        implementation = _haskell_shared_package_impl,
         executable = False,
         attrs = attrs,
     )
@@ -369,7 +452,7 @@ def _make_haskell_library_rule():
         "sources": attr.label_list(allow_files = [".hs"]),
         "modules": attr.string_list(default = []),
         "dependencies": attr.label_list(
-            providers = [HaskellPackagedLibrary],
+            providers = [HaskellStaticLibrary],
             default = [],
         ),
         "external_dependencies": attr.string_list(default = []),
@@ -405,4 +488,5 @@ def haskell_library(name, sources, modules, dependencies = [], external_dependen
 
 haskell_repl = _make_haskell_repl_rule()
 haskell_library_info = _make_haskell_library_rule()
-haskell_package = _make_haskell_package_rule()
+haskell_static_package = _make_haskell_static_package_rule()
+haskell_shared_package = _make_haskell_shared_package_rule()
