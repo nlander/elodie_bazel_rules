@@ -13,7 +13,6 @@ HaskellPackagedLibrary = provider(
     fields = [
         "pkg_dir",
         "pkg_name",
-        "modules",
         "dependencies"
     ]
 )
@@ -230,7 +229,6 @@ depends: {all_deps}
     library_provider = [HaskellPackagedLibrary(
         pkg_dir = package_dir,
         pkg_name = package_name,
-        modules = library[HaskellLibraryInfo].modules,
         dependencies = library[HaskellLibraryInfo].dependencies,
     )]
     final_runfiles = ctx.runfiles()
