@@ -31,6 +31,7 @@ HaskellSharedLibrary = provider(
 PACKAGE_VERSION = "0.1.0"
 GHC_VERSION = "9.10.3"
 PKG_SUFFIX = "_pkg"
+SHARED_SUFFIX = "_shared"
 
 def _compilation_output_file_from_module(ctx, module_name, outputs_dir_name, ext):
     object_file_path = "{outputs_dir}/{module_location}.{ext}".format(
@@ -99,8 +100,8 @@ def _haskell_static_package_impl(ctx):
     all_deps = list(lib_info.external_dependencies)
     for dep in static_deps:
         dep_pkg = dep[HaskellStaticLibrary]
-        args.add("-package-db", dep_pkg.pkg_dir.path)
-        args.add("-package", dep_pkg.pkg_name)
+        compilation_args.add("-package-db", dep_pkg.pkg_dir.path)
+        compilation_args.add("-package", dep_pkg.pkg_name)
         all_inputs.append(dep_pkg.pkg_dir)
         dep_id = "{package_name}-{package_version}".format(
             package_name = dep_pkg.pkg_name,
@@ -215,6 +216,7 @@ def _haskell_shared_package_impl(ctx):
     shared_deps = ctx.attr.shared_deps
     outputs_dir_name = lib_info.outputs_dir_name
     package_name = lib_info.pkg_name
+    package_dir = lib_info.pkg_dir
     shared_object_name = "{outputs_dir}/libHS{pkg_name}-ghc{ghc_version}.so".format(
         outputs_dir = outputs_dir_name,
         pkg_name = package_name,
@@ -385,7 +387,7 @@ def _make_haskell_static_package_rule():
             providers = [HaskellLibraryInfo],
             mandatory = True,
         ),
-        "static_deps": attr.label(
+        "static_deps": attr.label_list(
             providers = [HaskellStaticLibrary],
             default = [],
         ),
@@ -412,7 +414,7 @@ def _make_haskell_shared_package_rule():
             providers = [HaskellStaticLibrary],
             mandatory = True,
         ),
-        "shared_deps": attr.label(
+        "shared_deps": attr.label_list(
             providers = [HaskellSharedLibrary],
             default = [],
         ),
@@ -436,25 +438,34 @@ def _make_haskell_library_rule():
     )
 
 def haskell_library(name, sources, modules, dependencies = [], external_dependencies = [], **kwargs):
-    dependency_names = []
-    for dep in dependencies:
-        dep_str = str(dep)
-        if ":" in dep_str:
-            pkg_part, target_part = dep_str.rsplit(":", 1)
-            dependency_names.append("{}:{}{}".format(pkg_part, target_part, PKG_SUFFIX))
-        else:
-            dependency_names.append("{}{}".format(dep_str, PKG_SUFFIX))
     haskell_library_info(
         name = name,
         sources = sources,
         modules = modules,
-        dependencies = dependency_names,
         external_dependencies = external_dependencies,
         **kwargs
     )
-    haskell_package(
+    static_deps = []
+    shared_deps = []
+    for dep in dependencies:
+        dep_str = str(dep)
+        if ":" in dep_str:
+            pkg_part, target_part = dep_str.rsplit(":", 1)
+            static_deps.append("{}:{}{}".format(pkg_part, target_part, PKG_SUFFIX))
+            shared_deps.append("{}:{}{}".format(pkg_part, target_part, SHARED_SUFFIX))
+        else:
+            static_deps.append("{}{}".format(dep_str, PKG_SUFFIX))
+            shared_deps.append("{}{}".format(dep_str, SHARED_SUFFIX))
+    haskell_static_package(
         name = name + PKG_SUFFIX,
         library = ":" + name,
+        static_deps = static_deps,
+        **kwargs
+    )
+    haskell_shared_package(
+        name = name + SHARED_SUFFIX,
+        library = ":" + name + PKG_SUFFIX,
+        shared_deps = shared_deps,
         **kwargs
     )
 
