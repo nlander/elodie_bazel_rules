@@ -207,7 +207,6 @@ depends: {all_deps}
     )]
     return [DefaultInfo(
         files = depset(library_artifacts),
-        runfiles = ctx.runfiles(),
     )] + library_provider
 
 def _haskell_shared_package_impl(ctx):
@@ -229,7 +228,6 @@ def _haskell_shared_package_impl(ctx):
     linking_args.add("-o", shared_object_file)
     linking_args.add_all(lib_info.dyn_object_files)
     all_linking_inputs = list(lib_info.dyn_object_files)
-    shared_deps = ctx.attr.shared_deps
     for dep in shared_deps:
         dep_pkg = dep[HaskellSharedLibrary]
         linking_args.add("-package-db", dep_pkg.pkg_dir.path)
@@ -293,8 +291,8 @@ fi
     final_runfiles = final_runfiles.merge(ctx.runfiles(files = ctx.files.data))
     source_dependencies = ctx.attr.dependencies
     source_dep_names = [dep.label.name for dep in source_dependencies]
-    precompiled_dependencies_set = depset(ctx.files.precompiled_dependencies)
-    for dep in ctx.files.precompiled_dependencies:
+    precompiled_dependencies_set = depset(ctx.attr.precompiled_dependencies)
+    for dep in ctx.attr.precompiled_dependencies:
         lib_info = dep[HaskellSharedLibrary]
         for transitive_dep in lib_info.dependencies:
             if transitive_dep not in precompiled_dependencies_set:
