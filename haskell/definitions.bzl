@@ -24,7 +24,7 @@ HaskellSharedLibrary = provider(
     fields = [
         "pkg_dir",
         "pkg_name",
-        "dependencies",
+        "transitive_dependencies",
     ]
 )
 
@@ -57,16 +57,25 @@ def _get_source_arg_for_dep(ctx, dep):
     args = " ".join(source_args)
     return args
 
-def _get_package_arg_for_dep(ctx, dep):
+def _get_package_arg_for_dep(ctx, dep, is_direct_dependency):
     lib_info = dep[HaskellSharedLibrary]
-    lib_dir = lib_info.pkg_dir
-    lib_name = lib_info.pkg_name
-    runfile_path = _get_runfile_path(ctx, lib_dir)
-    args = "-package-db $RUNFILES_DIR/{} -package {}".format(
-        runfile_path,
-        lib_name,
-    )
-    return args
+    runfile_path = _get_runfile_path(ctx, lib_info.pkg_dir)
+    package_db_arg = "-package-db $RUNFILES_DIR/{}".format(runfile_path)
+    if is_direct_dependency:
+        package_arg = "-package {}".format(lib_info.pkg_name)
+        args = " ".join([package_db_arg, package_arg])
+        return args
+    else:
+        return package_db_arg
+
+def _calculate_shared_transitive_deps(direct_dependencies):
+    transitive_dependencies_set = depset()
+    for dep in direct_dependencies:
+        lib_info = dep[HaskellSharedLibrary]
+        for transitive_dep in lib_info.transitive_dependencies:
+            if transitive_dep not in direct_dependencies:
+                transitive_dependencies_set = depset(transitive = [transitive_dependencies_set, depset([transitive_dep])])
+    return transitive_dependencies_set
 
 def _haskell_library_impl(ctx):
     library_provider = [HaskellLibraryInfo(
@@ -182,7 +191,7 @@ depends: {all_deps}
     package_db_arg = "--package-db={}".format(package_dir.path)
     for dep in static_deps:
         dep_pkg = dep[HaskellStaticLibrary]
-        packaging_args.add("--package-db=" + dep_pkg.pkg_dir.path)
+        packaging_args.add("--package-db={}".format(dep_pkg.pkg_dir.path))
     packaging_args.add(package_db_arg)
     packaging_args.add(package_conf)
     packaging_inputs = [package_conf, archive_file]
@@ -228,6 +237,10 @@ def _haskell_shared_package_impl(ctx):
     linking_args.add("-o", shared_object_file)
     linking_args.add_all(lib_info.dyn_object_files)
     all_linking_inputs = list(lib_info.dyn_object_files)
+    transitive_dependencies_set = _calculate_shared_transitive_deps(ctx.attr.shared_deps)
+    for transitive_dep in transitive_dependencies_set:
+        dep_pkg = transitive_dep[HaskellSharedLibrary]
+        linking_args.add("-package-db", dep_pkg.pkg_dir.path)
     for dep in shared_deps:
         dep_pkg = dep[HaskellSharedLibrary]
         linking_args.add("-package-db", dep_pkg.pkg_dir.path)
@@ -244,17 +257,10 @@ def _haskell_shared_package_impl(ctx):
         mnemonic = "GhcLinkSharedLibrary",
         progress_message = "Linking shared Haskell library: %s" % ctx.label.name,
     )
-    all_deps_set = depset(shared_deps)
-    for dep in shared_deps:
-        lib_info = dep[HaskellSharedLibrary]
-        for transitive_dep in lib_info.dependencies:
-            if transitive_dep not in all_deps_set:
-                all_deps_set = depset(transitive = [all_deps_set, depset([transitive_dep])])
-    all_deps = all_deps_set.to_list()
     library_provider = [HaskellSharedLibrary(
         pkg_dir = package_dir,
         pkg_name = package_name,
-        dependencies = all_deps,
+        transitive_dependencies = transitive_dependencies_set,
     )]
     final_runfiles = ctx.runfiles()
     library_artifacts = [shared_object_file] + lib_info.library_artifacts
@@ -292,29 +298,27 @@ fi
     source_dependencies = ctx.attr.dependencies
     source_dep_names = [dep.label.name for dep in source_dependencies]
     precompiled_dependencies_set = depset(ctx.attr.precompiled_dependencies)
-    for dep in ctx.attr.precompiled_dependencies:
-        lib_info = dep[HaskellSharedLibrary]
-        for transitive_dep in lib_info.dependencies:
-            if transitive_dep not in precompiled_dependencies_set:
-                precompiled_dependencies_set = depset(transitive = [precompiled_dependencies_set, depset([transitive_dep])])
-    precompiled_dependencies = precompiled_dependencies_set.to_list()
-    package_args = [_get_package_arg_for_dep(ctx, dep) for dep in precompiled_dependencies]
+    transitive_dependencies_set = _calculate_shared_transitive_deps(ctx.attr.precompiled_dependencies)
+    package_args = [_get_package_arg_for_dep(ctx, dep, True) for dep in precompiled_dependencies_set]
+    package_db_args = [_get_package_arg_for_dep(ctx, dep, False) for dep in transitive_dependencies_set]
     package_args_string = " ".join(package_args)
+    package_db_args_string = " ".join(package_db_args)
     source_args = [_get_source_arg_for_dep(ctx, dep) for dep in source_dependencies]
     source_args_string = " ".join(source_args)
     ghc_runpath = _get_runfile_path(ctx, ctx.executable._ghc)
     if ctx.file.ghci_script:
         final_runfiles = final_runfiles.merge(ctx.runfiles(files = [ctx.file.ghci_script]))
     script_suffix = """
-exec "$RUNFILES_DIR/{ghc}" --interactive {precompiled_dependencies} {source_dependencies}
+exec "$RUNFILES_DIR/{ghc}" --interactive {transitive_dependencies} {precompiled_dependencies} {source_dependencies}
 """.format(
         ghc = ghc_runpath,
+        transitive_dependencies = package_db_args_string,
         precompiled_dependencies = package_args_string,
         source_dependencies = source_args_string,
     )
     for dep in source_dependencies:
         final_runfiles = final_runfiles.merge(dep[DefaultInfo].default_runfiles)
-    for dep in precompiled_dependencies:
+    for dep in precompiled_dependencies_set:
         final_runfiles = final_runfiles.merge(dep[DefaultInfo].default_runfiles)
     final_runfiles = final_runfiles.merge(
         ctx.runfiles(files = [ctx.executable._ghc])
