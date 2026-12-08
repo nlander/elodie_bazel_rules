@@ -209,6 +209,9 @@ depends: {all_deps}
     for dep in static_deps:
         dep_pkg = dep[HaskellStaticLibrary]
         packaging_args.add("--package-db={}".format(dep_pkg.pkg_dir.path))
+    for transitive_dep in transitive_dependencies:
+        dep_pkg = transitive_dep[HaskellStaticLibrary]
+        packaging_args.add("--package-db={}".format(dep_pkg.pkg_dir.path))
     packaging_args.add(package_db_arg)
     packaging_args.add(package_conf)
     packaging_inputs = [package_conf, archive_file]
