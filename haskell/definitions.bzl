@@ -241,6 +241,7 @@ def _haskell_shared_package_impl(ctx):
     for transitive_dep in transitive_dependencies_set:
         dep_pkg = transitive_dep[HaskellSharedLibrary]
         linking_args.add("-package-db", dep_pkg.pkg_dir.path)
+        all_linking_inputs.append(dep_pkg.pkg_dir)
     for dep in shared_deps:
         dep_pkg = dep[HaskellSharedLibrary]
         linking_args.add("-package-db", dep_pkg.pkg_dir.path)
