@@ -83,7 +83,8 @@ def _calculate_transitive_deps(direct_dependencies, _get_transitive_dependencies
         for transitive_dep in _get_transitive_dependencies(dep):
             if transitive_dep not in direct_dependencies:
                 transitive_dependencies.append(transitive_dep)
-    return depset(transitive_dependencies)
+    transitive_dependencies_set = depset(transitive_dependencies)
+    return transitive_dependencies_set.to_list()
 
 def _haskell_library_impl(ctx):
     library_provider = [HaskellLibraryInfo(
@@ -100,7 +101,7 @@ def _haskell_static_package_impl(ctx):
     library = ctx.attr.library
     outputs_dir_name = ctx.label.name + "_out"
     static_deps = ctx.attr.static_deps
-    transitive_dependencies_set = _calculate_transitive_deps(
+    transitive_dependencies = _calculate_transitive_deps(
         static_deps,
         _get_static_transitive_dependency,
     )
@@ -119,7 +120,7 @@ def _haskell_static_package_impl(ctx):
     lib_info = library[HaskellLibraryInfo]
     all_inputs = list(lib_info.sources)
     all_deps = list(lib_info.external_dependencies)
-    for dep in transitive_dependencies_set:
+    for dep in transitive_dependencies:
         dep_pkg = dep[HaskellStaticLibrary]
         compilation_args.add("-package-db", dep_pkg.pkg_dir.path)
         all_inputs.append(dep_pkg.pkg_dir)
@@ -228,7 +229,7 @@ depends: {all_deps}
         dyn_object_files = dyn_object_files,
         outputs_dir_name = outputs_dir_name,
         library_artifacts = library_artifacts,
-        transitive_dependencies = transitive_dependencies_set,
+        transitive_dependencies = transitive_dependencies,
         external_dependencies = lib_info.external_dependencies,
     )]
     return [DefaultInfo(
@@ -254,11 +255,11 @@ def _haskell_shared_package_impl(ctx):
     linking_args.add("-o", shared_object_file)
     linking_args.add_all(lib_info.dyn_object_files)
     all_linking_inputs = list(lib_info.dyn_object_files)
-    transitive_dependencies_set = _calculate_transitive_deps(
+    transitive_dependencies = _calculate_transitive_deps(
         shared_deps,
         _get_shared_transitive_dependency,
     )
-    for transitive_dep in transitive_dependencies_set:
+    for transitive_dep in transitive_dependencies:
         dep_pkg = transitive_dep[HaskellSharedLibrary]
         linking_args.add("-package-db", dep_pkg.pkg_dir.path)
         all_linking_inputs.append(dep_pkg.pkg_dir)
@@ -281,7 +282,7 @@ def _haskell_shared_package_impl(ctx):
     library_provider = [HaskellSharedLibrary(
         pkg_dir = package_dir,
         pkg_name = package_name,
-        transitive_dependencies = transitive_dependencies_set,
+        transitive_dependencies = transitive_dependencies,
     )]
     final_runfiles = ctx.runfiles()
     library_artifacts = [shared_object_file] + lib_info.library_artifacts
@@ -319,12 +320,12 @@ fi
     source_dependencies = ctx.attr.dependencies
     source_dep_names = [dep.label.name for dep in source_dependencies]
     precompiled_dependencies = ctx.attr.precompiled_dependencies
-    transitive_dependencies_set = _calculate_transitive_deps(
+    transitive_dependencies = _calculate_transitive_deps(
         precompiled_dependencies,
         _get_shared_transitive_dependency,
     )
     package_args = [_get_package_arg_for_dep(ctx, dep, True) for dep in precompiled_dependencies]
-    package_db_args = [_get_package_arg_for_dep(ctx, dep, False) for dep in transitive_dependencies_set]
+    package_db_args = [_get_package_arg_for_dep(ctx, dep, False) for dep in transitive_dependencies]
     package_args_string = " ".join(package_args)
     package_db_args_string = " ".join(package_db_args)
     source_args = [_get_source_arg_for_dep(ctx, dep) for dep in source_dependencies]
