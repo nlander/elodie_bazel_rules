@@ -15,6 +15,7 @@ HaskellStaticLibrary = provider(
         "dyn_object_files",
         "outputs_dir_name",
         "library_artifacts",
+        "transitive_dependencies",
         "external_dependencies",
     ]
 )
@@ -92,6 +93,13 @@ def _haskell_static_package_impl(ctx):
     library = ctx.attr.library
     outputs_dir_name = ctx.label.name + "_out"
     static_deps = ctx.attr.static_deps
+    transitive_dependencies = []
+    for dep in static_deps:
+        lib_info = dep[HaskellStaticLibrary]
+        for transitive_dep in lib_info.transitive_dependencies:
+            if transitive_dep not in static_deps:
+                transitive_dependencies.append(transitive_dep)
+    transitive_dependencies_set = depset(transitive_dependencies)
     path_parts = [ctx.bin_dir.path, ctx.label.workspace_root, ctx.label.package, outputs_dir_name]
     filtered_path_parts = [p for p in path_parts if p]
     outputs_dir_path = "/".join(filtered_path_parts)
@@ -107,6 +115,10 @@ def _haskell_static_package_impl(ctx):
     lib_info = library[HaskellLibraryInfo]
     all_inputs = list(lib_info.sources)
     all_deps = list(lib_info.external_dependencies)
+    for dep in transitive_dependencies_set:
+        dep_pkg = dep[HaskellStaticLibrary]
+        compilation_args.add("-package-db", dep_pkg.pkg_dir.path)
+        all_inputs.append(dep_pkg.pkg_dir)
     for dep in static_deps:
         dep_pkg = dep[HaskellStaticLibrary]
         compilation_args.add("-package-db", dep_pkg.pkg_dir.path)
@@ -212,6 +224,7 @@ depends: {all_deps}
         dyn_object_files = dyn_object_files,
         outputs_dir_name = outputs_dir_name,
         library_artifacts = library_artifacts,
+        transitive_dependencies = transitive_dependencies_set,
         external_dependencies = lib_info.external_dependencies,
     )]
     return [DefaultInfo(
