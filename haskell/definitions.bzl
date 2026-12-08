@@ -58,24 +58,71 @@ def _get_source_arg_for_dep(ctx, dep):
     args = " ".join(source_args)
     return args
 
-def _get_package_arg_for_dep(ctx, dep, is_direct_dependency):
-    lib_info = dep[HaskellSharedLibrary]
-    runfile_path = _get_runfile_path(ctx, lib_info.pkg_dir)
-    package_db_arg = "-package-db $RUNFILES_DIR/{}".format(runfile_path)
-    if is_direct_dependency:
-        package_arg = "-package {}".format(lib_info.pkg_name)
-        args = " ".join([package_db_arg, package_arg])
-        return args
+def _construct_package_args_for_deps(ctx, deps, args, inputs, is_direct_dependency, _get_pkg_name, _get_pkg_dir):
+    for dep in deps:
+        dep_args = _get_package_arg_for_dep(
+            ctx,
+            dep,
+            is_direct_dependency,
+            False,
+            _get_pkg_name,
+            _get_pkg_dir,
+        )
+        args.add_all(dep_args)
+        inputs.append(_get_pkg_dir(dep))
+
+def _construct_package_args_string_for_deps(ctx, deps, is_direct_dependency, _get_pkg_name, _get_pkg_dir):
+    package_args = []
+    for dep in deps:
+        dep_args = _get_package_arg_for_dep(
+            ctx,
+            dep,
+            is_direct_dependency,
+            True,
+            _get_pkg_name,
+            _get_pkg_dir,
+        )
+        dep_args_string = " ".join(dep_args)
+        package_args.append(dep_args_string)
+    package_args_string = " ".join(package_args)
+    return package_args_string
+
+def _get_package_arg_for_dep(ctx, dep, is_direct_dependency, is_execution_arg, _get_pkg_name, _get_pkg_dir):
+    args = ["-package-db"]
+    if is_execution_arg:
+        runfile_path = _get_runfile_path(ctx, _get_pkg_dir(dep))
+        runfile_path_arg = "$RUNFILES_DIR/{}".format(runfile_path)
+        args.append(runfile_path_arg)
     else:
-        return package_db_arg
+        args.append(_get_pkg_dir(dep).path)
+    if is_direct_dependency:
+        package_args = ["-package", _get_pkg_name(dep)]
+        args.extend(package_args)
+    return args
 
 def _get_static_transitive_dependency(dep):
     lib_info = dep[HaskellStaticLibrary]
     return lib_info.transitive_dependencies
 
+def _get_static_pkg_name(dep):
+    lib_info = dep[HaskellStaticLibrary]
+    return lib_info.pkg_name
+
+def _get_static_pkg_dir(dep):
+    lib_info = dep[HaskellStaticLibrary]
+    return lib_info.pkg_dir
+
 def _get_shared_transitive_dependency(dep):
     lib_info = dep[HaskellSharedLibrary]
     return lib_info.transitive_dependencies
+
+def _get_shared_pkg_name(dep):
+    lib_info = dep[HaskellSharedLibrary]
+    return lib_info.pkg_name
+
+def _get_shared_pkg_dir(dep):
+    lib_info = dep[HaskellSharedLibrary]
+    return lib_info.pkg_dir
 
 def _calculate_transitive_deps(direct_dependencies, _get_transitive_dependencies):
     transitive_dependencies = []
@@ -120,17 +167,27 @@ def _haskell_static_package_impl(ctx):
     lib_info = library[HaskellLibraryInfo]
     all_inputs = list(lib_info.sources)
     all_deps = list(lib_info.external_dependencies)
-    for dep in transitive_dependencies:
-        dep_pkg = dep[HaskellStaticLibrary]
-        compilation_args.add("-package-db", dep_pkg.pkg_dir.path)
-        all_inputs.append(dep_pkg.pkg_dir)
+    _construct_package_args_for_deps(
+        ctx,
+        transitive_dependencies,
+        compilation_args,
+        all_inputs,
+        False,
+        _get_static_pkg_name,
+        _get_static_pkg_dir,
+    )
+    _construct_package_args_for_deps(
+        ctx,
+        static_deps,
+        compilation_args,
+        all_inputs,
+        True,
+        _get_static_pkg_name,
+        _get_static_pkg_dir,
+    )
     for dep in static_deps:
-        dep_pkg = dep[HaskellStaticLibrary]
-        compilation_args.add("-package-db", dep_pkg.pkg_dir.path)
-        compilation_args.add("-package", dep_pkg.pkg_name)
-        all_inputs.append(dep_pkg.pkg_dir)
         dep_id = "{package_name}-{package_version}".format(
-            package_name = dep_pkg.pkg_name,
+            package_name = _get_static_pkg_name(dep),
             package_version = PACKAGE_VERSION
         )
         all_deps.append(dep_id)
@@ -262,15 +319,24 @@ def _haskell_shared_package_impl(ctx):
         shared_deps,
         _get_shared_transitive_dependency,
     )
-    for transitive_dep in transitive_dependencies:
-        dep_pkg = transitive_dep[HaskellSharedLibrary]
-        linking_args.add("-package-db", dep_pkg.pkg_dir.path)
-        all_linking_inputs.append(dep_pkg.pkg_dir)
-    for dep in shared_deps:
-        dep_pkg = dep[HaskellSharedLibrary]
-        linking_args.add("-package-db", dep_pkg.pkg_dir.path)
-        linking_args.add("-package", dep_pkg.pkg_name)
-        all_linking_inputs.append(dep_pkg.pkg_dir)
+    _construct_package_args_for_deps(
+        ctx,
+        transitive_dependencies,
+        linking_args,
+        all_linking_inputs,
+        False,
+        _get_shared_pkg_name,
+        _get_shared_pkg_dir,
+    )
+    _construct_package_args_for_deps(
+        ctx,
+        shared_deps,
+        linking_args,
+        all_linking_inputs,
+        True,
+        _get_shared_pkg_name,
+        _get_shared_pkg_dir,
+    )
     for dep_ext in lib_info.external_dependencies:
         linking_args.add("-package-id", dep_ext)
     ctx.actions.run(
@@ -327,10 +393,20 @@ fi
         precompiled_dependencies,
         _get_shared_transitive_dependency,
     )
-    package_args = [_get_package_arg_for_dep(ctx, dep, True) for dep in precompiled_dependencies]
-    package_db_args = [_get_package_arg_for_dep(ctx, dep, False) for dep in transitive_dependencies]
-    package_args_string = " ".join(package_args)
-    package_db_args_string = " ".join(package_db_args)
+    package_db_args_string = _construct_package_args_string_for_deps(
+        ctx,
+        transitive_dependencies,
+        False,
+        _get_shared_pkg_name,
+        _get_shared_pkg_dir,
+    )
+    package_args_string = _construct_package_args_string_for_deps(
+        ctx,
+        precompiled_dependencies,
+        True,
+        _get_shared_pkg_name,
+        _get_shared_pkg_dir,
+    )
     source_args = [_get_source_arg_for_dep(ctx, dep) for dep in source_dependencies]
     source_args_string = " ".join(source_args)
     ghc_runpath = _get_runfile_path(ctx, ctx.executable._ghc)
