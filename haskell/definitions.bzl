@@ -69,13 +69,13 @@ def _get_package_arg_for_dep(ctx, dep, is_direct_dependency):
         return package_db_arg
 
 def _calculate_shared_transitive_deps(direct_dependencies):
-    transitive_dependencies_set = depset()
+    transitive_dependencies = []
     for dep in direct_dependencies:
         lib_info = dep[HaskellSharedLibrary]
         for transitive_dep in lib_info.transitive_dependencies:
             if transitive_dep not in direct_dependencies:
-                transitive_dependencies_set = depset(transitive = [transitive_dependencies_set, depset([transitive_dep])])
-    return transitive_dependencies_set
+                transitive_dependencies.append(transitive_dep)
+    return depset(transitive_dependencies)
 
 def _haskell_library_impl(ctx):
     library_provider = [HaskellLibraryInfo(
