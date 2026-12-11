@@ -147,9 +147,9 @@ def _haskell_library_impl(ctx):
 def _haskell_static_package_impl(ctx):
     library = ctx.attr.library
     outputs_dir_name = ctx.label.name + "_out"
-    static_deps = ctx.attr.static_deps
+    static_dependencies = ctx.attr.static_dependencies
     transitive_dependencies = _calculate_transitive_deps(
-        static_deps,
+        static_dependencies,
         _get_static_transitive_dependency,
     )
     path_parts = [ctx.bin_dir.path, ctx.label.workspace_root, ctx.label.package, outputs_dir_name]
@@ -178,14 +178,14 @@ def _haskell_static_package_impl(ctx):
     )
     _construct_package_args_for_deps(
         ctx,
-        static_deps,
+        static_dependencies,
         compilation_args,
         all_inputs,
         True,
         _get_static_pkg_name,
         _get_static_pkg_dir,
     )
-    for dep in static_deps:
+    for dep in static_dependencies:
         dep_id = "{package_name}-{package_version}".format(
             package_name = _get_static_pkg_name(dep),
             package_version = PACKAGE_VERSION
@@ -263,7 +263,7 @@ depends: {all_deps}
     packaging_args = ctx.actions.args()
     packaging_args.add("update")
     package_db_arg = "--package-db={}".format(package_dir.path)
-    for dep in static_deps:
+    for dep in static_dependencies:
         dep_pkg = dep[HaskellStaticLibrary]
         packaging_args.add("--package-db={}".format(dep_pkg.pkg_dir.path))
     for transitive_dep in transitive_dependencies:
@@ -299,7 +299,7 @@ depends: {all_deps}
 def _haskell_shared_package_impl(ctx):
     library = ctx.attr.library
     lib_info = library[HaskellStaticLibrary]
-    shared_deps = ctx.attr.shared_deps
+    shared_dependencies = ctx.attr.shared_dependencies
     outputs_dir_name = lib_info.outputs_dir_name
     package_name = lib_info.pkg_name
     package_dir = lib_info.pkg_dir
@@ -316,7 +316,7 @@ def _haskell_shared_package_impl(ctx):
     linking_args.add_all(lib_info.dyn_object_files)
     all_linking_inputs = list(lib_info.dyn_object_files)
     transitive_dependencies = _calculate_transitive_deps(
-        shared_deps,
+        shared_dependencies,
         _get_shared_transitive_dependency,
     )
     _construct_package_args_for_deps(
@@ -330,7 +330,7 @@ def _haskell_shared_package_impl(ctx):
     )
     _construct_package_args_for_deps(
         ctx,
-        shared_deps,
+        shared_dependencies,
         linking_args,
         all_linking_inputs,
         True,
@@ -356,7 +356,7 @@ def _haskell_shared_package_impl(ctx):
     final_runfiles = ctx.runfiles()
     library_artifacts = [shared_object_file] + lib_info.library_artifacts
     final_runfiles = final_runfiles.merge(ctx.runfiles(files=library_artifacts))
-    for dep in shared_deps:
+    for dep in shared_dependencies:
         final_runfiles = final_runfiles.merge(dep[DefaultInfo].default_runfiles)
     return [DefaultInfo(
         files = depset(library_artifacts),
@@ -493,7 +493,7 @@ def _make_haskell_static_package_rule():
             providers = [HaskellLibraryInfo],
             mandatory = True,
         ),
-        "static_deps": attr.label_list(
+        "static_dependencies": attr.label_list(
             providers = [HaskellStaticLibrary],
             default = [],
         ),
@@ -520,7 +520,7 @@ def _make_haskell_shared_package_rule():
             providers = [HaskellStaticLibrary],
             mandatory = True,
         ),
-        "shared_deps": attr.label_list(
+        "shared_dependencies": attr.label_list(
             providers = [HaskellSharedLibrary],
             default = [],
         ),
@@ -551,27 +551,27 @@ def haskell_library(name, sources, modules, dependencies = [], external_dependen
         external_dependencies = external_dependencies,
         **kwargs
     )
-    static_deps = []
-    shared_deps = []
+    static_dependencies = []
+    shared_dependencies = []
     for dep in dependencies:
         dep_str = str(dep)
         if ":" in dep_str:
             pkg_part, target_part = dep_str.rsplit(":", 1)
-            static_deps.append("{}:{}{}".format(pkg_part, target_part, PKG_SUFFIX))
-            shared_deps.append("{}:{}{}".format(pkg_part, target_part, SHARED_SUFFIX))
+            static_dependencies.append("{}:{}{}".format(pkg_part, target_part, PKG_SUFFIX))
+            shared_dependencies.append("{}:{}{}".format(pkg_part, target_part, SHARED_SUFFIX))
         else:
-            static_deps.append("{}{}".format(dep_str, PKG_SUFFIX))
-            shared_deps.append("{}{}".format(dep_str, SHARED_SUFFIX))
+            static_dependencies.append("{}{}".format(dep_str, PKG_SUFFIX))
+            shared_dependencies.append("{}{}".format(dep_str, SHARED_SUFFIX))
     haskell_static_package(
         name = name + PKG_SUFFIX,
         library = ":" + name,
-        static_deps = static_deps,
+        static_dependencies = static_dependencies,
         **kwargs
     )
     haskell_shared_package(
         name = name + SHARED_SUFFIX,
         library = ":" + name + PKG_SUFFIX,
-        shared_deps = shared_deps,
+        shared_dependencies = shared_dependencies,
         **kwargs
     )
 
