@@ -337,6 +337,8 @@ def _haskell_shared_package_impl(ctx):
         _get_shared_pkg_name,
         _get_shared_pkg_dir,
     )
+    for dep_ext in lib_info.external_dependencies:
+        linking_args.add("-package-id", dep_ext)
     ctx.actions.run(
         inputs = depset(all_linking_inputs),
         outputs = [shared_object_file],
